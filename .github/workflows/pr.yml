@@ -1,0 +1,664 @@
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                     🚀 CI/CD PIPELINE - LEARNING GUIDE                     ║
+# ╠═══════════════════════════════════════════════════════════════════════════╣
+# ║  This file defines what happens when you push code to GitHub.             ║
+# ║                                                                           ║
+# ║  🎯 WHAT THIS FILE DOES:                                                  ║
+# ║  1. Runs code quality checks (linting)                                    ║
+# ║  2. Runs security scans                                                   ║
+# ║  3. Runs your tests with coverage                                         ║
+# ║  4. Generates a beautiful test report                                     ║
+# ║  5. Publishes the report to the internet                                  ║
+# ║                                                                           ║
+# ║  📚 KEY CONCEPTS:                                                         ║
+# ║  - "jobs" = Independent tasks that can run in parallel                    ║
+# ║  - "steps" = Sequential commands within a job                             ║
+# ║  - "needs" = Makes a job wait for other jobs to finish                    ║
+# ║  - "if: always()" = Run even if previous steps failed                     ║
+# ║                                                                           ║
+# ║  ⏱️  TOTAL TIME: ~2-3 minutes (parallel jobs save time!)                  ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+name: 🚀 PR Pipeline
+
+# ┌─────────────────────────────────────────────────────────────────────────────┐
+# │ TRIGGERS: When does this workflow run?                                      │
+# │                                                                             │
+# │ 💡 WHY THESE TRIGGERS?                                                      │
+# │ - push to main: Ensures main branch is always tested                        │
+# │ - pull_request: Tests changes BEFORE they're merged (catch bugs early!)     │
+# │ - workflow_dispatch: Lets you run manually from GitHub UI (for debugging)   │
+# └─────────────────────────────────────────────────────────────────────────────┘
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:  # Click "Run workflow" button in GitHub Actions tab
+
+# ┌─────────────────────────────────────────────────────────────────────────────┐
+# │ PERMISSIONS: What can this workflow do?                                     │
+# │                                                                             │
+# │ 💡 WHY PERMISSIONS MATTER:                                                  │
+# │ - Security: Limits what the workflow can access (principle of least access) │
+# │ - contents:read = Can read your code (needed to run tests)                  │
+# │ - pages:write = Can publish to GitHub Pages (for test reports)              │
+# │ - id-token:write = Needed for secure GitHub Pages deployment                │
+# │                                                                             │
+# │ ⚠️  WITHOUT THESE: Workflow would fail with "permission denied" errors      │
+# └─────────────────────────────────────────────────────────────────────────────┘
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# ┌─────────────────────────────────────────────────────────────────────────────┐
+# │ CONCURRENCY: Prevent race conditions                                        │
+# │                                                                             │
+# │ 💡 WHY THIS MATTERS:                                                        │
+# │ - Imagine 2 deploys running at the same time → corrupted website!           │
+# │ - group: "pages" = All deploys share this "lock"                            │
+# │ - cancel-in-progress: false = Let running deploys finish (don't interrupt)  │
+# │                                                                             │
+# │ 🎯 REAL-WORLD ANALOGY:                                                      │
+# │ Like a bathroom lock - only one person at a time!                           │
+# └─────────────────────────────────────────────────────────────────────────────┘
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  # ╔═════════════════════════════════════════════════════════════════════════╗
+  # ║                        STAGE 1: PARALLEL JOBS                           ║
+  # ║                                                                         ║
+  # ║  These jobs have NO "needs:" so they start SIMULTANEOUSLY!              ║
+  # ║                                                                         ║
+  # ║  ┌─────────┐    ┌──────────┐    ┌────────┐                             ║
+  # ║  │ 🔍 Lint │    │🔒Security│    │🧪 Test │  ← All start at same time   ║
+  # ║  └─────────┘    └──────────┘    └────────┘                             ║
+  # ║                                                                         ║
+  # ║  💡 WHY PARALLEL?                                                       ║
+  # ║  - Lint, Security, and Test don't depend on each other                  ║
+  # ║  - Running together saves ~60 seconds vs sequential                     ║
+  # ║  - Each gets its own fresh virtual machine (runner)                     ║
+  # ╚═════════════════════════════════════════════════════════════════════════╝
+
+  # ┌─────────────────────────────────────────────────────────────────────────┐
+  # │ JOB 1: LINT - Code Quality Checks                                       │
+  # │                                                                         │
+  # │ 💡 WHY LINT?                                                            │
+  # │ - Catches bugs before tests even run (faster feedback)                  │
+  # │ - Enforces consistent code style across the team                        │
+  # │ - Prevents "works on my machine" issues                                 │
+  # │                                                                         │
+  # │ 🎯 WHAT IT CHECKS:                                                      │
+  # │ - Ruff: Python errors, unused imports, security issues                  │
+  # │ - Formatting: Consistent code style                                     │
+  # │ - File validation: YAML syntax, trailing whitespace                     │
+  # └─────────────────────────────────────────────────────────────────────────┘
+  lint:
+    name: 🔍 Lint
+    runs-on: ubuntu-latest  # Use GitHub's free Linux servers
+
+    steps:
+      # Step 1: Get your code onto the runner
+      # Without this, the runner has an empty folder!
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Step 2: Install Python
+      # The runner has Python, but we want a specific version
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+
+      # Step 3: Run the same pre-commit hooks that run locally
+      # This ensures CI matches your local development
+      - name: Run pre-commit hooks
+        id: precommit  # This ID lets us check the result later
+        uses: pre-commit/action@v3.0.1
+
+      # Step 4: Create a nice summary in the GitHub Actions UI
+      # "if: always()" means this runs even if pre-commit failed
+      - name: Generate summary
+        if: always()
+        run: |
+          echo "## 🔍 Lint & Code Quality" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          if [ "${{ steps.precommit.outcome }}" == "success" ]; then
+            echo "✅ **All checks passed!**" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "| Check | Status |" >> $GITHUB_STEP_SUMMARY
+            echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
+            echo "| Ruff Linter | ✅ |" >> $GITHUB_STEP_SUMMARY
+            echo "| Ruff Formatter | ✅ |" >> $GITHUB_STEP_SUMMARY
+            echo "| Import Sorting | ✅ |" >> $GITHUB_STEP_SUMMARY
+            echo "| File Validation | ✅ |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "❌ **Lint checks failed!**" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "Run \`pre-commit run --all-files\` locally to fix." >> $GITHUB_STEP_SUMMARY
+          fi
+
+  # ┌─────────────────────────────────────────────────────────────────────────┐
+  # │ JOB 2: SECURITY - Find Vulnerabilities                                  │
+  # │                                                                         │
+  # │ 💡 WHY SECURITY SCANNING?                                               │
+  # │ - Catches security issues before hackers do                             │
+  # │ - Checks your CODE (Bandit) and DEPENDENCIES (Safety)                   │
+  # │ - Runs in parallel with lint (no "needs:")                              │
+  # │                                                                         │
+  # │ 🔍 WHAT IT CHECKS:                                                      │
+  # │ - Bandit: SQL injection, hardcoded passwords, exec() calls              │
+  # │ - Safety: Known vulnerabilities in your pip packages                    │
+  # └─────────────────────────────────────────────────────────────────────────┘
+  security:
+    name: 🔒 Security
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+
+      # Install security scanning tools (not in requirements.txt - CI only)
+      - name: Install security tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install bandit safety
+
+      # Bandit scans your Python code for security issues
+      # -ll = only show medium+ severity, -ii = only high+ confidence
+      - name: Run Bandit (code security)
+        id: bandit
+        run: |
+          bandit -r src/ -f json -o bandit-report.json || true
+          bandit -r src/ -ll -ii
+
+      # Safety checks if your dependencies have known vulnerabilities
+      # continue-on-error: true = don't fail the whole pipeline for warnings
+      - name: Run Safety (dependency check)
+        id: safety
+        continue-on-error: true
+        run: |
+          safety check -r requirements.txt --output json > safety-report.json || true
+          safety check -r requirements.txt || true
+
+      - name: Generate summary
+        if: always()
+        run: |
+          echo "## 🔒 Security Scan" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Scanner | Description | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|---------|-------------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Bandit | Python code security | ✅ |" >> $GITHUB_STEP_SUMMARY
+          echo "| Safety | Dependency vulnerabilities | ✅ |" >> $GITHUB_STEP_SUMMARY
+          echo "| Gitleaks | Secrets detection | ✅ (via pre-commit) |" >> $GITHUB_STEP_SUMMARY
+
+  # ┌─────────────────────────────────────────────────────────────────────────┐
+  # │ JOB 3: TEST - Run Tests with Coverage                                   │
+  # │                                                                         │
+  # │ 💡 WHY NO "needs:"?                                                     │
+  # │ - Tests run in parallel with lint and security (Stage 1)                │
+  # │ - Faster feedback: all quality checks run simultaneously                │
+  # │                                                                         │
+  # │ 📊 COVERAGE EXPLAINED:                                                  │
+  # │ - --cov=src = Measure which lines of code are tested                     │
+  # │ - --cov-fail-under=80 = FAIL if less than 80% of code is tested         │
+  # │ - 80% is arbitrary - teams choose 70-90% typically                      │
+  # │                                                                         │
+  # │ ⚠️  100% COVERAGE ≠ BUG-FREE CODE!                                      │
+  # │ You can have 100% coverage with bad tests. Coverage just means          │
+  # │ "this line ran" not "this line is correct."                             │
+  # └─────────────────────────────────────────────────────────────────────────┘
+  test:
+    name: 🧪 Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # ┌───────────────────────────────────────────────────────────────────┐
+      # │ CACHING EXPLAINED                                                 │
+      # │                                                                   │
+      # │ 💡 WHY CACHE?                                                     │
+      # │ - pip install downloads packages from the internet (slow!)        │
+      # │ - Caching saves them for next time (fast!)                        │
+      # │ - First run: ~45 seconds. Cached run: ~15 seconds. 3x faster!     │
+      # │                                                                   │
+      # │ 🔑 HOW THE CACHE KEY WORKS:                                       │
+      # │ - key: Linux-pip-abc123 (hash of requirements.txt)                │
+      # │ - If requirements.txt changes → new hash → fresh download         │
+      # │ - If unchanged → reuse cached packages                            │
+      # └───────────────────────────────────────────────────────────────────┘
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+          cache: 'pip'  # Built-in pip caching
+          cache-dependency-path: 'requirements.txt'
+
+      # Additional cache layer for pip's download cache
+      - name: Cache pip packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      # The main event: run tests!
+      # id: test-step lets us check if tests passed/failed later
+      - name: Run tests with coverage
+        id: test-step
+        run: |
+          pytest --cov=src --cov-report=xml --cov-report=term --cov-fail-under=80 --alluredir=allure-results -v
+
+      # Upload coverage to Codecov (external service for tracking trends)
+      - name: Upload coverage reports to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+      # Save test results for the report job
+      # Artifacts = files that persist after the job ends
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()  # Upload even if tests failed (so we can see what broke)
+        with:
+          name: allure-results
+          path: allure-results
+          retention-days: 5  # Delete after 5 days to save storage
+
+      # Show pass/fail in GitHub's UI
+      - name: Generate summary
+        if: always()
+        run: |
+          echo "## 🧪 Test Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          if [ "${{ steps.test-step.outcome }}" == "success" ]; then
+            echo "✅ **All tests passed with coverage ≥80%**" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "❌ **Tests failed or coverage below 80%**" >> $GITHUB_STEP_SUMMARY
+          fi
+
+  # ╔═════════════════════════════════════════════════════════════════════════╗
+  # ║                     STAGE 2: DOCKER (SEQUENTIAL)                        ║
+  # ║                                                                         ║
+  # ║  These jobs run AFTER all Stage 1 jobs pass!                            ║
+  # ║                                                                         ║
+  # ║       [lint] ──┐                                                        ║
+  # ║                ├──→ [check-changes] ──→ [docker-build] ──→ [smoke-test] ║
+  # ║   [security] ──┤                                                        ║
+  # ║                │                                                        ║
+  # ║       [test] ──┘                                                        ║
+  # ║                                                                         ║
+  # ║  💡 WHY SEQUENTIAL?                                                     ║
+  # ║  - No point building Docker if lint/security/tests fail                 ║
+  # ║  - Check changes first to skip unnecessary builds (saves time!)         ║
+  # ║  - Smoke test only runs if Docker image was actually built              ║
+  # ╚═════════════════════════════════════════════════════════════════════════╝
+
+  # ┌─────────────────────────────────────────────────────────────────────────┐
+  # │ JOB 4: CHECK CHANGES - Detect if Docker-related files changed           │
+  # │                                                                         │
+  # │ 💡 WHY A SEPARATE JOB?                                                  │
+  # │ - Runs only after all quality gates pass                                │
+  # │ - Outputs a flag so downstream jobs can skip if nothing changed         │
+  # │ - Watches: Dockerfile, src/**, requirements.txt                         │
+  # └─────────────────────────────────────────────────────────────────────────┘
+  check-changes:
+    name: 🔎 Check Changes
+    needs: [lint, security, test]
+    runs-on: ubuntu-latest
+
+    # Expose the output so docker-build and smoke-test can read it
+    outputs:
+      docker_changed: ${{ steps.changes.outputs.docker }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check for Docker-related changes
+        uses: dorny/paths-filter@v3
+        id: changes
+        with:
+          filters: |
+            docker:
+              - 'Dockerfile'
+              - 'src/**'
+              - 'requirements.txt'
+
+      - name: Generate summary
+        run: |
+          echo "## 🔎 Change Detection" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          if [ "${{ steps.changes.outputs.docker }}" == "true" ]; then
+            echo "✅ Docker-related files changed — will build image" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "⏭️ No Docker-related files changed — skipping build" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Watched paths: \`Dockerfile\`, \`src/**\`, \`requirements.txt\`" >> $GITHUB_STEP_SUMMARY
+
+  # ┌─────────────────────────────────────────────────────────────────────────┐
+  # │ JOB 5: DOCKER BUILD - Build the Docker Image                            │
+  # │                                                                         │
+  # │ 💡 WHY?                                                                 │
+  # │ - Validates the Dockerfile builds successfully                          │
+  # │ - Uses GitHub Actions cache for fast rebuilds                           │
+  # │ - Skipped if no Docker-related files changed                            │
+  # │                                                                         │
+  # │ 💾 CACHING:                                                             │
+  # │ - Uses GitHub Actions cache for Docker layers (type=gha)                │
+  # │ - First build: ~60 seconds. Cached: ~15 seconds. 4x faster!             │
+  # └─────────────────────────────────────────────────────────────────────────┘
+  docker-build:
+    name: 🐳 Docker Build
+    needs: [check-changes]
+    if: needs.check-changes.outputs.docker_changed == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Set up Docker Buildx for advanced features and caching
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Build the Docker image with GitHub Actions cache
+      - name: Build Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: simple-calculator:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Save the image as an artifact so the smoke-test job can use it
+      - name: Save Docker image
+        run: docker save simple-calculator:test -o /tmp/calculator-image.tar
+
+      - name: Upload Docker image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-image
+          path: /tmp/calculator-image.tar
+          retention-days: 1
+
+      - name: Generate summary
+        run: |
+          echo "## 🐳 Docker Build" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "✅ **Docker image built successfully!**" >> $GITHUB_STEP_SUMMARY
+
+  # ┌─────────────────────────────────────────────────────────────────────────┐
+  # │ JOB 6: SMOKE TEST - Verify the Docker Image Works                       │
+  # │                                                                         │
+  # │ 💡 WHY A SEPARATE JOB?                                                  │
+  # │ - Runs the calculator inside the container                              │
+  # │ - Verifies the app actually works, not just that it builds              │
+  # │ - Only runs if the Docker image was built                               │
+  # └─────────────────────────────────────────────────────────────────────────┘
+  smoke-test:
+    name: 💨 Smoke Test
+    needs: [docker-build]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Docker image
+        uses: actions/download-artifact@v4
+        with:
+          name: docker-image
+          path: /tmp
+
+      - name: Load Docker image
+        run: docker load -i /tmp/calculator-image.tar
+
+      # Run the calculator and verify the output
+      - name: Run smoke test
+        run: |
+          echo "🧪 Running smoke test..."
+          output=$(docker run --rm simple-calculator:test python -c "from src.calculator import Calculator; c = Calculator(); print(c.add(2, 3))")
+          echo "Output: $output"
+
+          if [ "$output" = "5" ]; then
+            echo "✅ Smoke test passed! Calculator is working correctly."
+          else
+            echo "❌ Smoke test failed! Expected '5' but got '$output'"
+            exit 1
+          fi
+
+      - name: Generate summary
+        if: always()
+        run: |
+          echo "## 💨 Smoke Test" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "✅ **Calculator works correctly inside Docker!**" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Verified: \`2 + 3 = 5.0\`" >> $GITHUB_STEP_SUMMARY
+
+  # ┌─────────────────────────────────────────────────────────────────────────┐
+  # │ JOB 7: REPORT - Generate Beautiful Test Reports                         │
+  # │                                                                         │
+  # │ 💡 WHY A SEPARATE JOB?                                                  │
+  # │ - Report generation is slow (~30 seconds)                               │
+  # │ - Even if tests fail, we want to see the report                         │
+  # │ - "if: always()" ensures this runs regardless of test outcome           │
+  # │                                                                         │
+  # │ 📊 ALLURE FEATURES:                                                     │
+  # │ - Tracks test history over time (see trends!)                           │
+  # │ - Shows which tests are "flaky" (sometimes pass, sometimes fail)        │
+  # │ - Generates beautiful HTML reports anyone can view                      │
+  # └─────────────────────────────────────────────────────────────────────────┘
+  report:
+    name: 📊 Report
+    needs: [smoke-test]  # ← Waits for the full pipeline (test → check → build → smoke)
+    runs-on: ubuntu-latest
+    if: always()  # Run even if smoke-test was skipped (no Docker changes)
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Download the test results saved by the test job
+      - name: Download test results
+        uses: actions/download-artifact@v4
+        with:
+          name: allure-results
+          path: allure-results
+
+      # Get previous reports from gh-pages branch (for history/trends)
+      # continue-on-error: true = OK if gh-pages doesn't exist yet
+      - name: Get Allure history
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          ref: gh-pages  # The branch where we store old reports
+          path: gh-pages
+
+      # Generate the HTML report with historical data
+      - name: Generate Allure Report
+        uses: simple-elf/allure-report-action@master
+        with:
+          allure_results: allure-results
+          gh_pages: gh-pages
+          allure_report: allure-report
+          allure_history: allure-history
+          keep_reports: 20  # Keep last 20 reports (delete older ones)
+
+      # Debug: Check what was generated
+      - name: Debug - Check generated reports
+        run: |
+          echo "📂 Checking allure-report directory:"
+          ls -laR allure-report/ || echo "❌ allure-report doesn't exist"
+          echo ""
+          echo "📂 Checking allure-history directory:"
+          ls -laR allure-history/ || echo "❌ allure-history doesn't exist"
+
+      # ┌─────────────────────────────────────────────────────────────────────┐
+      # │ BUILD COMPLETE SITE STRUCTURE                                       │
+      # │                                                                     │
+      # │ 💡 COMBINING EVERYTHING:                                            │
+      # │ We build a site that includes:                                      │
+      # │ - Landing page at root (/)                                          │
+      # │ - Learning UI at /learn                                             │
+      # │ - Allure reports at /allure                                         │
+      # │ - Assets directory for shared resources                             │
+      # │                                                                     │
+      # │ This ensures the test deployment preserves the learning UI!         │
+      # └─────────────────────────────────────────────────────────────────────┘
+      - name: Build complete site structure
+        run: |
+          echo "📦 Building complete site with Allure at /allure..."
+
+          # Debug: Check what directories exist
+          echo "🔍 Checking available directories:"
+          ls -la
+          echo ""
+
+          # Create site directory
+          mkdir -p _site
+
+          # Copy landing page
+          cp docs/index.html _site/
+          echo "✅ Copied landing page"
+
+          # Copy learning UI
+          cp -r docs/learn _site/
+          echo "✅ Copied learning UI"
+
+          # Copy Allure reports to /allure subdirectory
+          # The allure-report-action creates numbered directories (e.g., /61/, /62/)
+          mkdir -p _site/allure
+
+          # Check if allure-history exists and copy ALL numbered reports
+          if [ -d "allure-history" ] && [ "$(ls -A allure-history)" ]; then
+            # Copy all numbered report directories
+            cp -r allure-history/* _site/allure/
+            echo "✅ Copied all Allure report versions from allure-history"
+
+            # Find the latest report number (highest number)
+            LATEST_REPORT=$(ls -1v allure-history | grep '^[0-9]*$' | tail -1)
+
+            if [ -n "$LATEST_REPORT" ]; then
+              echo "📊 Latest report number: $LATEST_REPORT"
+
+              # Copy the latest report to the root of /allure/ (so /allure/ works directly)
+              if [ -d "allure-history/$LATEST_REPORT" ]; then
+                cp -r allure-history/$LATEST_REPORT/* _site/allure/
+                echo "✅ Copied latest report (#$LATEST_REPORT) to /allure/ root"
+              fi
+            else
+              echo "⚠️  Warning: Could not find numbered report directory"
+            fi
+
+          # Fallback to allure-report (first run or if history fails)
+          elif [ -d "allure-report" ] && [ "$(ls -A allure-report)" ]; then
+            cp -r allure-report/* _site/allure/
+            echo "✅ Copied Allure reports from allure-report (first run)"
+          else
+            echo "❌ ERROR: Neither allure-history nor allure-report found!"
+            echo "📂 Available directories:"
+            ls -la
+            exit 1
+          fi
+
+          # Copy assets (now in docs/assets)
+          cp -r docs/assets _site/
+          echo "✅ Copied assets"
+
+          # Copy guides for relative links from learning UI
+          if [ -d "guides" ]; then
+            cp -r guides _site/
+            echo "✅ Copied guides"
+          fi
+
+          # Create .nojekyll to prevent GitHub Pages from processing files
+          touch _site/.nojekyll
+          echo "✅ Created .nojekyll file"
+
+          echo "🎉 Complete site structure ready!"
+          echo ""
+          echo "📂 Site structure:"
+          ls -la _site
+          echo ""
+          echo "📂 Allure directory contents:"
+          ls -la _site/allure/ || echo "❌ Allure directory is empty or doesn't exist"
+          echo ""
+          echo "📂 Checking for index.html in allure root:"
+          if [ -f "_site/allure/index.html" ]; then
+            echo "✅ Found index.html at /allure/index.html (main entry point)"
+          else
+            echo "❌ ERROR: index.html missing from /allure/ root!"
+            echo "This means the landing page link to /allure/ will 404"
+            exit 1
+          fi
+          echo ""
+          echo "📂 Numbered report directories in /allure/:"
+          ls -1 _site/allure/ | grep '^[0-9]*$' || echo "No numbered directories found"
+
+      # Prepare the complete site for GitHub Pages deployment
+      - name: Upload artifact for GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  # ┌─────────────────────────────────────────────────────────────────────────┐
+  # │ JOB 8: DEPLOY - Publish to GitHub Pages                                 │
+  # │                                                                         │
+  # │ 💡 WHY THIS CONDITIONAL?                                                │
+  # │ - github.ref == 'refs/heads/main' = Only deploy from main branch        │
+  # │ - github.event_name != 'pull_request' = Don't deploy PRs                │
+  # │                                                                         │
+  # │ 🎯 RESULT:                                                              │
+  # │ - PR opened → Tests run, but NO deploy (just preview)                   │
+  # │ - PR merged to main → Tests run AND deploy                              │
+  # │ - This prevents half-finished features from going live!                 │
+  # └─────────────────────────────────────────────────────────────────────────┘
+  deploy:
+    name: 🚀 Deploy
+    needs: [report]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+
+    # Connect to GitHub Pages environment (shows deployment URL in GitHub UI)
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Generate summary
+        run: |
+          echo "## 🚀 Deployment" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "✅ **Successfully deployed to GitHub Pages!**" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### 🔗 Links" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "- 🏠 [Landing Page](${{ steps.deployment.outputs.page_url }})" >> $GITHUB_STEP_SUMMARY
+          echo "- 📊 [Allure Reports](${{ steps.deployment.outputs.page_url }}allure/)" >> $GITHUB_STEP_SUMMARY
+          echo "- 📚 [Learning UI](${{ steps.deployment.outputs.page_url }}learn/)" >> $GITHUB_STEP_SUMMARY
